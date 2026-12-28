@@ -3,3 +3,7 @@ window.chatStorage = {
     set: (key, value) => localStorage.setItem(key, value),
     remove: (key) => localStorage.removeItem(key),
 };
+
+window.chatScroll = {
+    toBottom: (el) => { if (el) el.scrollTop = el.scrollHeight; }
+};
