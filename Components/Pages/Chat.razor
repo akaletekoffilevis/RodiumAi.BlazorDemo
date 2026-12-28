@@ -4,183 +4,341 @@
 @using RodiumAi.Sdk
 @using RodiumAi.Application
 @using RodiumAi.Domain
+@using System.Text.Json
 @inject RodiumAiClient Client
+@inject IJSRuntime JS
 
 <PageTitle>RodiumAI Chat</PageTitle>
 
-<div class="chat-app">
-    <header class="chat-header">
-        <h1>RodiumAI Chat</h1>
-        <span class="badge">SDK 0.4.0</span>
-    </header>
-
-    <div class="settings">
-        <label for="model">Model</label>
-        <select id="model" @bind="selectedModel" disabled="@isBusy">
-            @if (models is null)
-            {
-                <option>Loading models…</option>
-            }
-            else if (models.Count == 0)
-            {
-                <option>No models available (check API key)</option>
-            }
-            else
-            {
-                @foreach (var m in models)
-                {
-                    <option value="@m.Id">@m.Id</option>
-                }
-            }
-        </select>
-        @if (!string.IsNullOrEmpty(settingsError))
-        {
-            <span class="settings-error">@settingsError</span>
-        }
-    </div>
-
-    <div class="chat-messages">
-        @if (string.IsNullOrEmpty(response) && string.IsNullOrEmpty(error) && !isBusy)
-        {
-            <div class="empty-state">
-                <p>Pick a model above and ask anything.</p>
-            </div>
-        }
-        @if (isBusy && string.IsNullOrEmpty(response) && string.IsNullOrEmpty(error))
-        {
-            <div class="empty-state">
-                <p>Thinking…</p>
-            </div>
-        }
-        @if (!string.IsNullOrEmpty(response))
-        {
-            <div class="message assistant">
-                <div class="avatar">AI</div>
-                <div class="bubble">@response</div>
-            </div>
-        }
-        @if (!string.IsNullOrEmpty(error))
-        {
-            <div class="message error">
-                <div class="bubble">@error</div>
-            </div>
-        }
-    </div>
-
-    <div class="chat-input">
-        <textarea @bind="prompt" rows="2" placeholder="Type your message…" disabled="@isBusy"></textarea>
-        <div class="actions">
-            <button class="btn btn-primary" @onclick="Send" disabled="@isBusy">Send</button>
-            <button class="btn btn-secondary" @onclick="Stream" disabled="@isBusy">Stream</button>
-            <button class="btn btn-ghost" @onclick="Clear" disabled="@isBusy">Clear</button>
+<div class="app">
+    <aside class="sidebar @(sidebarOpen ? "open" : "")">
+        <div class="sidebar-header">
+            <button class="new-chat-btn" @onclick="NewChat">+ New chat</button>
+            <button class="icon-btn" @onclick="() => sidebarOpen = false" title="Close">✕</button>
         </div>
-    </div>
+        <div class="conv-list">
+            @foreach (var c in conversations)
+            {
+                <div class="conv-item @(c.Id == currentId ? "active" : "")" @onclick="() => SelectConv(c.Id)">
+                    <span class="conv-title">@c.Title</span>
+                    <button class="del-btn" @onclick:stopPropagation="true" @onclick="() => DeleteConv(c.Id)">🗑</button>
+                </div>
+            }
+        </div>
+        <div class="sidebar-footer">
+            <button class="settings-btn" @onclick="() => showSettings = true">⚙ Settings</button>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div class="topbar">
+            <button class="icon-btn menu-btn" @onclick="() => sidebarOpen = true">☰</button>
+            <span class="model-badge">@selectedModel</span>
+        </div>
+
+        <div class="messages">
+            @if (CurrentMessages.Count == 0 && !isBusy)
+            {
+                <div class="empty">
+                    <h2>RodiumAI Chat</h2>
+                    <p>Start a conversation. Pick a model in settings.</p>
+                </div>
+            }
+            @foreach (var m in CurrentMessages)
+            {
+                <div class="msg @m.Role">
+                    <div class="avatar">@(m.Role == "user" ? "U" : "AI")</div>
+                    <div class="bubble">@m.Content</div>
+                </div>
+            }
+            @if (isBusy && !string.IsNullOrEmpty(streamingText))
+            {
+                <div class="msg assistant">
+                    <div class="avatar">AI</div>
+                    <div class="bubble">@streamingText</div>
+                </div>
+            }
+            @if (isBusy && string.IsNullOrEmpty(streamingText))
+            {
+                <div class="msg assistant">
+                    <div class="avatar">AI</div>
+                    <div class="bubble typing">…</div>
+                </div>
+            }
+        </div>
+
+        <div class="input-bar">
+            <textarea @bind="prompt" @bind:event="oninput" rows="1" placeholder="Send a message…" disabled="@isBusy"
+                      @onkeydown="HandleKey"></textarea>
+            <button class="send-btn" @onclick="Send" disabled="@isBusy">➤</button>
+        </div>
+    </main>
 </div>
 
+@if (showSettings)
+{
+    <div class="modal-backdrop" @onclick="() => showSettings = false">
+        <div class="modal" @onclick:stopPropagation="true">
+            <h2>Settings</h2>
+            <label>API Key</label>
+            <input type="password" @bind="settingsKey" placeholder="rd_sk_…" />
+            <label>Model</label>
+            <select @bind="settingsModel">
+                @if (models is null)
+                {
+                    <option>Loading…</option>
+                }
+                else
+                {
+                    @foreach (var m in models)
+                    {
+                        <option value="@m.Id">@m.Id</option>
+                    }
+                }
+            </select>
+            <label>Base URL (optional)</label>
+            <input type="text" @bind="settingsBaseUrl" placeholder="https://api.rodiumai.io/v1" />
+            <div class="modal-actions">
+                <button class="btn btn-secondary" @onclick="() => showSettings = false">Cancel</button>
+                <button class="btn btn-primary" @onclick="SaveSettings">Save</button>
+            </div>
+            @if (!string.IsNullOrEmpty(settingsMsg))
+            {
+                <p class="settings-msg">@settingsMsg</p>
+            }
+        </div>
+    </div>
+}
+
 <style>
-    .chat-app { max-width: 900px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-    .chat-header { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.75rem; border-bottom: 1px solid #e5e7eb; }
-    .chat-header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
-    .badge { background: #4f46e5; color: white; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; }
-    .settings { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 0; flex-wrap: wrap; }
-    .settings label { font-size: 0.875rem; font-weight: 500; color: #374151; }
-    .settings select { flex: 1; min-width: 200px; padding: 0.4rem 0.6rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-size: 0.875rem; }
-    .settings-error { color: #991b1b; font-size: 0.8rem; }
-    .chat-messages { flex: 1; overflow-y: auto; padding: 1rem 0; }
-    .empty-state { text-align: center; color: #9ca3af; margin-top: 2rem; font-size: 0.95rem; }
-    .message { display: flex; gap: 0.5rem; margin-bottom: 1rem; align-items: flex-start; }
+    * { box-sizing: border-box; }
+    .app { display: flex; height: 100vh; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #fff; color: #1f2937; }
+    .sidebar { width: 260px; background: #f9fafb; border-right: 1px solid #e5e7eb; display: flex; flex-direction: column; flex-shrink: 0; }
+    .sidebar-header { padding: 0.75rem; display: flex; gap: 0.5rem; }
+    .new-chat-btn { flex: 1; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 0.5rem; background: white; cursor: pointer; font-weight: 500; }
+    .new-chat-btn:hover { background: #f3f4f6; }
+    .icon-btn { background: none; border: none; cursor: pointer; font-size: 1.1rem; padding: 0.4rem; }
+    .conv-list { flex: 1; overflow-y: auto; padding: 0.5rem; }
+    .conv-item { display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem; border-radius: 0.5rem; cursor: pointer; margin-bottom: 0.25rem; }
+    .conv-item:hover { background: #e5e7eb; }
+    .conv-item.active { background: #dbeafe; }
+    .conv-title { font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .del-btn { background: none; border: none; cursor: pointer; opacity: 0; }
+    .conv-item:hover .del-btn { opacity: 1; }
+    .sidebar-footer { padding: 0.75rem; border-top: 1px solid #e5e7eb; }
+    .settings-btn { width: 100%; padding: 0.6rem; border: none; background: transparent; cursor: pointer; text-align: left; border-radius: 0.5rem; }
+    .settings-btn:hover { background: #e5e7eb; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .topbar { padding: 0.75rem 1rem; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; gap: 0.5rem; }
+    .menu-btn { display: none; }
+    .model-badge { font-size: 0.8rem; color: #6b7280; background: #f3f4f6; padding: 0.2rem 0.6rem; border-radius: 999px; }
+    .messages { flex: 1; overflow-y: auto; padding: 1.5rem; }
+    .empty { text-align: center; color: #9ca3af; margin-top: 4rem; }
+    .empty h2 { color: #1f2937; }
+    .msg { display: flex; gap: 0.75rem; margin-bottom: 1.5rem; max-width: 800px; margin-left: auto; margin-right: auto; }
+    .msg.user { flex-direction: row-reverse; }
     .avatar { width: 32px; height: 32px; border-radius: 50%; background: #4f46e5; color: white; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; font-weight: 600; flex-shrink: 0; }
-    .bubble { background: #f3f4f6; padding: 0.75rem 1rem; border-radius: 0.75rem; white-space: pre-wrap; max-width: 100%; line-height: 1.5; }
-    .message.error .bubble { background: #fee2e2; color: #991b1b; }
-    .chat-input { border-top: 1px solid #e5e7eb; padding-top: 0.75rem; }
-    .chat-input textarea { width: 100%; resize: vertical; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-family: inherit; font-size: 0.95rem; }
-    .actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap; }
-    .btn { padding: 0.5rem 1rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 500; font-size: 0.9rem; }
+    .msg.user .avatar { background: #10b981; }
+    .bubble { padding: 0.75rem 1rem; border-radius: 0.75rem; line-height: 1.6; white-space: pre-wrap; background: #f3f4f6; }
+    .msg.user .bubble { background: #dbeafe; }
+    .msg.error .bubble { background: #fee2e2; color: #991b1b; }
+    .typing { color: #9ca3af; }
+    .input-bar { padding: 1rem; border-top: 1px solid #e5e7eb; }
+    .input-bar textarea { width: 100%; padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 0.75rem; font-family: inherit; font-size: 1rem; resize: none; max-height: 200px; }
+    .input-bar textarea:focus { outline: none; border-color: #4f46e5; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; z-index: 50; }
+    .modal { background: white; padding: 1.5rem; border-radius: 0.75rem; width: 90%; max-width: 480px; display: flex; flex-direction: column; gap: 0.5rem; }
+    .modal h2 { margin: 0 0 0.5rem; }
+    .modal label { font-size: 0.85rem; font-weight: 500; color: #374151; margin-top: 0.5rem; }
+    .modal input, .modal select { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-size: 0.95rem; }
+    .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
+    .btn { padding: 0.5rem 1rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 500; }
     .btn-primary { background: #4f46e5; color: white; }
     .btn-secondary { background: #e5e7eb; color: #111827; }
-    .btn-ghost { background: transparent; color: #6b7280; border: 1px solid #d1d5db; }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    @@media (max-width: 600px) {
-        .chat-app { padding: 0.5rem; }
-        .settings { flex-direction: column; align-items: stretch; }
-        .settings select { min-width: 0; }
-        .actions { flex-direction: column; }
-        .btn { width: 100%; }
+    .settings-msg { color: #059669; font-size: 0.85rem; }
+    @@media (max-width: 768px) {
+        .sidebar { position: fixed; left: -260px; top: 0; bottom: 0; z-index: 40; transition: left 0.2s; }
+        .sidebar.open { left: 0; }
+        .menu-btn { display: inline-block; }
     }
 </style>
 
 @code {
+    private class ChatMsg { public ChatMsg() { } public ChatMsg(string role, string content) { Role = role; Content = content; } public string Role { get; set; } = ""; public string Content { get; set; } = ""; }
+    private class Conversation { public Conversation() { } public Conversation(string id, string title, List<ChatMsg> messages) { Id = id; Title = title; Messages = messages; } public string Id { get; set; } = ""; public string Title { get; set; } = ""; public List<ChatMsg> Messages { get; set; } = new(); }
+
+    private List<Conversation> conversations = new();
+    private string currentId = "";
+    private List<ChatMsg> CurrentMessages => conversations.FirstOrDefault(c => c.Id == currentId)?.Messages ?? new();
     private string prompt = "";
+    private string streamingText = "";
     private string response = "";
     private string error = "";
     private bool isBusy;
-    private string selectedModel = "";
+    private bool sidebarOpen;
+    private bool showSettings;
+    private string settingsKey = "";
+    private string settingsModel = "";
+    private string settingsBaseUrl = "";
+    private string settingsMsg = "";
     private List<ModelInfo>? models;
-    private string settingsError = "";
+    private string selectedModel = "";
 
     protected override async Task OnInitializedAsync()
     {
+        await LoadConversations();
+        if (conversations.Count == 0) NewChat();
+        else currentId = conversations[0].Id;
+        await LoadModels();
+    }
+
+    private async Task LoadModels()
+    {
         try
         {
-            models = (await Client.Models.ListAsync()).ToList();
+            // Use a temporary client with current settings
+            var key = await GetSetting("apiKey") ?? Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
+            if (string.IsNullOrWhiteSpace(key)) return;
+            using var c = new RodiumAiClient(o => { o.ApiKey = key; o.BaseUrl = settingsBaseUrl; });
+            models = (await c.Models.ListAsync()).ToList();
             if (models.Count > 0 && string.IsNullOrEmpty(selectedModel))
                 selectedModel = models[0].Id;
+            settingsModel = selectedModel;
         }
         catch (Exception ex)
         {
             settingsError = ex.Message;
-            models = new List<ModelInfo>();
         }
+    }
+
+    private string settingsError = "";
+
+    private async Task LoadConversations()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string>("chatStorage.get", "conversations");
+            if (!string.IsNullOrEmpty(json))
+                conversations = JsonSerializer.Deserialize<List<Conversation>>(json) ?? new();
+        }
+        catch { conversations = new(); }
+    }
+
+    private async Task SaveConversations()
+    {
+        var json = JsonSerializer.Serialize(conversations);
+        await JS.InvokeVoidAsync("chatStorage.set", "conversations", json);
+    }
+
+    private async Task<string?> GetSetting(string key)
+    {
+        try { return await JS.InvokeAsync<string>("chatStorage.get", "setting_" + key); } catch { return null; }
+    }
+
+    private async Task SetSetting(string key, string value)
+    {
+        await JS.InvokeVoidAsync("chatStorage.set", "setting_" + key, value);
+    }
+
+    private void NewChat()
+    {
+        var c = new Conversation(Guid.NewGuid().ToString(), "New chat", new List<ChatMsg>());
+        conversations.Insert(0, c);
+        currentId = c.Id;
+        prompt = ""; response = ""; error = ""; streamingText = "";
+        _ = SaveConversations();
+    }
+
+    private void SelectConv(string id)
+    {
+        currentId = id;
+        prompt = ""; response = ""; error = ""; streamingText = "";
+        sidebarOpen = false;
+    }
+
+    private async Task DeleteConv(string id)
+    {
+        conversations.RemoveAll(c => c.Id == id);
+        if (currentId == id)
+            currentId = conversations.FirstOrDefault()?.Id ?? "";
+        if (string.IsNullOrEmpty(currentId)) NewChat();
+        await SaveConversations();
     }
 
     private async Task Send()
     {
-        error = "";
-        response = "";
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+        error = ""; response = ""; streamingText = "";
+        var conv = conversations.First(c => c.Id == currentId);
+        conv.Messages.Add(new ChatMsg("user", prompt));
+        if (conv.Title == "New chat") conv.Title = prompt.Length > 40 ? prompt[..40] + "…" : prompt;
+        var userPrompt = prompt;
+        prompt = "";
         isBusy = true;
         try
         {
-            var r = await Client.Chat.CompleteAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(prompt) }));
+            var key = await GetSetting("apiKey");
+            using var c = BuildClient(key);
+            var r = await c.Chat.CompleteAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(userPrompt) }));
             response = r.Content;
+            conv.Messages.Add(new ChatMsg("assistant", response));
         }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-        }
-        finally
-        {
-            isBusy = false;
-        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { isBusy = false; await SaveConversations(); }
     }
 
     private async Task Stream()
     {
-        error = "";
-        response = "";
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+        error = ""; response = ""; streamingText = "";
+        var conv = conversations.First(c => c.Id == currentId);
+        conv.Messages.Add(new ChatMsg("user", prompt));
+        if (conv.Title == "New chat") conv.Title = prompt.Length > 40 ? prompt[..40] + "…" : prompt;
+        var userPrompt = prompt;
+        prompt = "";
         isBusy = true;
         try
         {
-            await foreach (var chunk in Client.Chat.CompleteStreamAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(prompt) })))
+            var key = await GetSetting("apiKey");
+            using var c = BuildClient(key);
+            await foreach (var chunk in c.Chat.CompleteStreamAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(userPrompt) })))
             {
-                if (chunk.Content is not null)
-                    response += chunk.Content;
+                if (chunk.Content is not null) streamingText += chunk.Content;
                 StateHasChanged();
             }
+            response = streamingText;
+            conv.Messages.Add(new ChatMsg("assistant", response));
+            streamingText = "";
         }
-        catch (Exception ex)
-        {
-            error = ex.Message;
-        }
-        finally
-        {
-            isBusy = false;
-        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { isBusy = false; await SaveConversations(); }
     }
 
-    private void Clear()
+    private RodiumAiClient BuildClient(string? key)
     {
-        prompt = "";
-        response = "";
-        error = "";
+        key ??= Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
+        var baseUrl = settingsBaseUrl;
+        if (string.IsNullOrWhiteSpace(baseUrl)) baseUrl = "https://api.rodiumai.io/v1";
+        return new RodiumAiClient(o =>
+        {
+            o.ApiKey = key;
+            o.BaseUrl = baseUrl;
+            o.DefaultModel = selectedModel;
+        });
+    }
+
+    private async Task HandleKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey) await Send();
+    }
+
+    private async Task SaveSettings()
+    {
+        await SetSetting("apiKey", settingsKey);
+        await SetSetting("model", settingsModel);
+        await SetSetting("baseUrl", settingsBaseUrl);
+        selectedModel = settingsModel;
+        settingsMsg = "Saved.";
+        await LoadModels();
     }
 }
