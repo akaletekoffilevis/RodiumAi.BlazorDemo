@@ -10,14 +10,45 @@
 <div class="chat-app">
     <header class="chat-header">
         <h1>RodiumAI Chat</h1>
-        <span class="badge">0.3.2</span>
+        <span class="badge">SDK 0.4.0</span>
     </header>
 
+    <div class="settings">
+        <label for="model">Model</label>
+        <select id="model" @bind="selectedModel" disabled="@isBusy">
+            @if (models is null)
+            {
+                <option>Loading models…</option>
+            }
+            else if (models.Count == 0)
+            {
+                <option>No models available (check API key)</option>
+            }
+            else
+            {
+                @foreach (var m in models)
+                {
+                    <option value="@m.Id">@m.Id</option>
+                }
+            }
+        </select>
+        @if (!string.IsNullOrEmpty(settingsError))
+        {
+            <span class="settings-error">@settingsError</span>
+        }
+    </div>
+
     <div class="chat-messages">
-        @if (string.IsNullOrEmpty(response) && string.IsNullOrEmpty(error))
+        @if (string.IsNullOrEmpty(response) && string.IsNullOrEmpty(error) && !isBusy)
         {
             <div class="empty-state">
-                <p>Ask anything. Powered by RodiumAI.</p>
+                <p>Pick a model above and ask anything.</p>
+            </div>
+        }
+        @if (isBusy && string.IsNullOrEmpty(response) && string.IsNullOrEmpty(error))
+        {
+            <div class="empty-state">
+                <p>Thinking…</p>
             </div>
         }
         @if (!string.IsNullOrEmpty(response))
@@ -36,32 +67,45 @@
     </div>
 
     <div class="chat-input">
-        <textarea @bind="prompt" rows="2" placeholder="Type your message..." disabled="@isBusy"></textarea>
+        <textarea @bind="prompt" rows="2" placeholder="Type your message…" disabled="@isBusy"></textarea>
         <div class="actions">
             <button class="btn btn-primary" @onclick="Send" disabled="@isBusy">Send</button>
             <button class="btn btn-secondary" @onclick="Stream" disabled="@isBusy">Stream</button>
+            <button class="btn btn-ghost" @onclick="Clear" disabled="@isBusy">Clear</button>
         </div>
     </div>
 </div>
 
 <style>
-    .chat-app { max-width: 800px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; }
-    .chat-header { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid #e5e7eb; }
-    .chat-header h1 { margin: 0; font-size: 1.25rem; }
+    .chat-app { max-width: 900px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .chat-header { display: flex; align-items: center; gap: 0.5rem; padding-bottom: 0.75rem; border-bottom: 1px solid #e5e7eb; }
+    .chat-header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
     .badge { background: #4f46e5; color: white; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.75rem; }
+    .settings { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 0; flex-wrap: wrap; }
+    .settings label { font-size: 0.875rem; font-weight: 500; color: #374151; }
+    .settings select { flex: 1; min-width: 200px; padding: 0.4rem 0.6rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-size: 0.875rem; }
+    .settings-error { color: #991b1b; font-size: 0.8rem; }
     .chat-messages { flex: 1; overflow-y: auto; padding: 1rem 0; }
-    .empty-state { text-align: center; color: #9ca3af; margin-top: 2rem; }
-    .message { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
-    .avatar { width: 32px; height: 32px; border-radius: 50%; background: #4f46e5; color: white; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; flex-shrink: 0; }
-    .bubble { background: #f3f4f6; padding: 0.75rem 1rem; border-radius: 0.75rem; white-space: pre-wrap; max-width: 100%; }
+    .empty-state { text-align: center; color: #9ca3af; margin-top: 2rem; font-size: 0.95rem; }
+    .message { display: flex; gap: 0.5rem; margin-bottom: 1rem; align-items: flex-start; }
+    .avatar { width: 32px; height: 32px; border-radius: 50%; background: #4f46e5; color: white; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; font-weight: 600; flex-shrink: 0; }
+    .bubble { background: #f3f4f6; padding: 0.75rem 1rem; border-radius: 0.75rem; white-space: pre-wrap; max-width: 100%; line-height: 1.5; }
     .message.error .bubble { background: #fee2e2; color: #991b1b; }
     .chat-input { border-top: 1px solid #e5e7eb; padding-top: 0.75rem; }
-    .chat-input textarea { width: 100%; resize: none; padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-family: inherit; }
-    .actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
-    .btn { padding: 0.5rem 1rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 500; }
+    .chat-input textarea { width: 100%; resize: vertical; padding: 0.6rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-family: inherit; font-size: 0.95rem; }
+    .actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; flex-wrap: wrap; }
+    .btn { padding: 0.5rem 1rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 500; font-size: 0.9rem; }
     .btn-primary { background: #4f46e5; color: white; }
     .btn-secondary { background: #e5e7eb; color: #111827; }
+    .btn-ghost { background: transparent; color: #6b7280; border: 1px solid #d1d5db; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    @media (max-width: 600px) {
+        .chat-app { padding: 0.5rem; }
+        .settings { flex-direction: column; align-items: stretch; }
+        .settings select { min-width: 0; }
+        .actions { flex-direction: column; }
+        .btn { width: 100%; }
+    }
 </style>
 
 @code {
@@ -69,6 +113,24 @@
     private string response = "";
     private string error = "";
     private bool isBusy;
+    private string selectedModel = "";
+    private List<ModelInfo>? models;
+    private string settingsError = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            models = (await Client.Models.ListAsync()).ToList();
+            if (models.Count > 0 && string.IsNullOrEmpty(selectedModel))
+                selectedModel = models[0].Id;
+        }
+        catch (Exception ex)
+        {
+            settingsError = ex.Message;
+            models = new List<ModelInfo>();
+        }
+    }
 
     private async Task Send()
     {
@@ -77,7 +139,7 @@
         isBusy = true;
         try
         {
-            var r = await Client.Chat.CompleteAsync(prompt);
+            var r = await Client.Chat.CompleteAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(prompt) }));
             response = r.Content;
         }
         catch (Exception ex)
@@ -97,7 +159,7 @@
         isBusy = true;
         try
         {
-            await foreach (var chunk in Client.Chat.CompleteStreamAsync(prompt))
+            await foreach (var chunk in Client.Chat.CompleteStreamAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(prompt) })))
             {
                 if (chunk.Content is not null)
                     response += chunk.Content;
@@ -112,5 +174,12 @@
         {
             isBusy = false;
         }
+    }
+
+    private void Clear()
+    {
+        prompt = "";
+        response = "";
+        error = "";
     }
 }
