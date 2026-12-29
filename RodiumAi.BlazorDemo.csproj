@@ -9,7 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="RodiumAi.Sdk" Version="0.5.2" />
+    <PackageReference Include="RodiumAi.Sdk" Version="0.6.0" />
   </ItemGroup>
 
 </Project>
