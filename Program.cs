@@ -1,6 +1,5 @@
 using RodiumAi.BlazorDemo.Components;
 using RodiumAi.BlazorDemo.Services;
-using RodiumAi.Sdk;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -8,16 +7,10 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-builder.Services.AddRodiumAi(o =>
-{
-    o.ApiKey = builder.Configuration["RODIUMAI_API_KEY"]
-               ?? Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
-    o.DefaultModel = builder.Configuration["RODIUMAI_DEFAULT_MODEL"]
-                     ?? Environment.GetEnvironmentVariable("RODIUMAI_DEFAULT_MODEL")
-                     ?? "openai/gpt-4o";
-    o.Timeout = TimeSpan.FromSeconds(60);
-    o.StreamTimeout = TimeSpan.FromMinutes(2);
-});
+// No server-side AddRodiumAi registration: the API key lives in the browser
+// (localStorage) and ChatState builds RodiumAiClient per request with it.
+// Registering AddRodiumAi would require a server key at startup and prevent
+// deployment to hosts that do not configure RODIUMAI_API_KEY.
 builder.Services.AddScoped<ChatState>();
 
 var app = builder.Build();
