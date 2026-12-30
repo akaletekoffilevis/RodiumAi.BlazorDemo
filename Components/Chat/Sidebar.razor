@@ -1,6 +1,7 @@
 @inject ChatState State
+@implements IDisposable
 
-<aside class="sidebar @(Open ? "open" : "")">
+<aside class="sidebar @(Open ? "open" : "")" aria-label="Conversations">
     <div class="sidebar-header">
         <div class="sidebar-brand-row">
             <div class="brand">
@@ -12,14 +13,14 @@
                     <span>Daily chat workspace</span>
                 </div>
             </div>
-            <button class="icon-btn bordered" title="New chat" @onclick="CreateNewChat">
+            <button class="icon-btn bordered" title="New chat" aria-label="New chat" @onclick="CreateNewChat">
                 <AppIcon Name="plus" />
             </button>
         </div>
 
         <div class="sidebar-search">
             <span class="search-icon"><AppIcon Name="search" Size="16" /></span>
-            <input type="text" placeholder="Search conversations..." @bind="search" @bind:event="oninput" />
+            <input type="text" placeholder="Search conversations..." aria-label="Search conversations" @bind="search" @bind:event="oninput" />
         </div>
     </div>
 
@@ -29,12 +30,12 @@
         @foreach (var conv in FilteredConversations)
         {
             <div class="conv-item @(State.CurrentConversationId == conv.Id ? "active" : "")" @key="conv.Id">
-                <button class="conv-item-main" style="all:unset;display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer;" @onclick="() => Select(conv.Id)">
+                <button class="conv-item-main" @onclick="() => Select(conv.Id)">
                     <span class="conv-item-icon"><AppIcon Name="chat" Size="16" /></span>
                     <span class="conv-item-body">
                         @if (renamingId == conv.Id)
                         {
-                            <input class="rename-input" @bind="renameValue" @bind:event="oninput" @onclick:stopPropagation="true" @onkeydown="(e) => HandleRenameKey(e, conv.Id)" />
+                            <input class="rename-input" @bind="renameValue" @bind:event="oninput" @onclick:stopPropagation="true" @onkeydown="(e) => HandleRenameKey(e, conv.Id)" aria-label="Rename conversation" />
                         }
                         else
                         {
@@ -46,13 +47,13 @@
                 <div class="conv-actions">
                     @if (renamingId == conv.Id)
                     {
-                        <button class="conv-action-btn" title="Save" @onclick="() => SaveRename(conv.Id)"><AppIcon Name="check" Size="14" /></button>
-                        <button class="conv-action-btn" title="Cancel" @onclick="CancelRename"><AppIcon Name="close" Size="14" /></button>
+                        <button class="conv-action-btn" title="Save" aria-label="Save name" @onclick="() => SaveRename(conv.Id)"><AppIcon Name="check" Size="14" /></button>
+                        <button class="conv-action-btn" title="Cancel" aria-label="Cancel rename" @onclick="CancelRename"><AppIcon Name="close" Size="14" /></button>
                     }
                     else
                     {
-                        <button class="conv-action-btn" title="Rename" @onclick="() => StartRename(conv)"><AppIcon Name="edit" Size="14" /></button>
-                        <button class="conv-action-btn danger" title="Delete" @onclick="() => ConfirmDelete(conv.Id)"><AppIcon Name="trash" Size="14" /></button>
+                        <button class="conv-action-btn" title="Rename" aria-label="Rename @conv.Title" @onclick="() => StartRename(conv)"><AppIcon Name="edit" Size="14" /></button>
+                        <button class="conv-action-btn danger" title="Delete" aria-label="Delete @conv.Title" @onclick="() => ConfirmDelete(conv.Id)"><AppIcon Name="trash" Size="14" /></button>
                     }
                 </div>
             </div>
@@ -74,7 +75,7 @@
             <span class="status-dot @(State.HasApiKey ? "ok" : "")"></span>
             <span>@(State.HasApiKey ? "API key configured" : "No API key")</span>
         </div>
-        <button class="icon-btn" title="Settings" @onclick="OnOpenSettings">
+        <button class="icon-btn" title="Settings" aria-label="Settings" @onclick="OnOpenSettings">
             <AppIcon Name="settings" />
         </button>
     </div>
@@ -84,12 +85,23 @@
     [Parameter] public bool Open { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback OnOpenSettings { get; set; }
-    [Parameter] public EventCallback OnChanged { get; set; }
 
     private string search = "";
     private string? renamingId;
     private string renameValue = "";
     private string? pendingDeleteId;
+
+    protected override void OnInitialized()
+    {
+        State.OnChange += HandleStateChanged;
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.OnChange -= HandleStateChanged;
+    }
 
     private IEnumerable<Conversation> FilteredConversations
     {
@@ -109,14 +121,12 @@
         State.NewConversation();
         pendingDeleteId = null;
         renamingId = null;
-        await OnChanged.InvokeAsync();
         await OnClose.InvokeAsync();
     }
 
     private async Task Select(string id)
     {
         State.SelectConversation(id);
-        await OnChanged.InvokeAsync();
         await OnClose.InvokeAsync();
     }
 
@@ -127,11 +137,10 @@
         pendingDeleteId = null;
     }
 
-    private async Task SaveRename(string id)
+    private void SaveRename(string id)
     {
         State.RenameConversation(id, renameValue);
         renamingId = null;
-        await OnChanged.InvokeAsync();
     }
 
     private void CancelRename()
@@ -140,9 +149,9 @@
         renameValue = "";
     }
 
-    private async Task HandleRenameKey(KeyboardEventArgs e, string id)
+    private void HandleRenameKey(KeyboardEventArgs e, string id)
     {
-        if (e.Key == "Enter") await SaveRename(id);
+        if (e.Key == "Enter") SaveRename(id);
         if (e.Key == "Escape") CancelRename();
     }
 
@@ -154,11 +163,10 @@
 
     private void CancelDelete() => pendingDeleteId = null;
 
-    private async Task Delete(string id)
+    private void Delete(string id)
     {
         State.DeleteConversation(id);
         pendingDeleteId = null;
-        await OnChanged.InvokeAsync();
     }
 
     private static string FormatDate(DateTime dt)

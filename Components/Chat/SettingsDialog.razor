@@ -1,18 +1,26 @@
+@using Microsoft.AspNetCore.Components.Forms
+@using RodiumAi.BlazorDemo.Services
+@inject ChatState State
+@inject IJSRuntime JS
+@implements IDisposable
+
 @if (Open)
 {
-    <div class="modal-backdrop" @onclick="Close">
-        <div class="modal" @onclick:stopPropagation="true">
+    <div class="modal-backdrop" @onclick="Close" @onkeydown="HandleKeyDown">
+        <div class="modal" @ref="modalRef" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
             <div class="modal-header">
                 <div>
-                    <h2>Settings</h2>
-                    <p>Configure your RodiumAI connection and defaults. Everything is stored locally in this browser.</p>
+                    <h2 id="settings-title">Settings</h2>
+                    <p>Configure your RodiumAI connection, defaults and local data. Everything is stored in this browser.</p>
                 </div>
-                <button class="icon-btn" title="Close" @onclick="Close">
+                <button class="icon-btn" title="Close" aria-label="Close settings" @onclick="Close">
                     <AppIcon Name="close" />
                 </button>
             </div>
 
             <div class="modal-body">
+                <div class="settings-group-label">Connection</div>
+
                 <div class="field">
                     <label for="apiKey">API key</label>
                     <input id="apiKey" type="password" @bind="edit.ApiKey" placeholder="rd_sk_..." autocomplete="off" />
@@ -26,11 +34,15 @@
 
                 <div class="field">
                     <label for="model">Default model</label>
-                    @if (Models.Count > 0)
+                    @if (State.Models.Count > 0)
                     {
                         <select id="model" @bind="edit.DefaultModel">
                             <option value="">Select a model</option>
-                            @foreach (var model in Models)
+                            @if (!string.IsNullOrWhiteSpace(edit.DefaultModel) && !State.Models.Any(m => m.Id == edit.DefaultModel))
+                            {
+                                <option value="@edit.DefaultModel">@edit.DefaultModel</option>
+                            }
+                            @foreach (var model in State.Models)
                             {
                                 <option value="@model.Id">@model.Id</option>
                             }
@@ -59,16 +71,87 @@
                     <textarea id="systemPrompt" @bind="edit.SystemPrompt" placeholder="You are a helpful assistant..."></textarea>
                     <div class="field-hint">Applied to new messages in every conversation.</div>
                 </div>
+
+                <div class="settings-group-label">This conversation</div>
+
+                <div class="field">
+                    <label for="convModel">Model override</label>
+                    <select id="convModel" @bind="convModel">
+                        <option value="">Use default (@(State.Settings.DefaultModel.Length > 0 ? State.Settings.DefaultModel : "auto"))</option>
+                        @if (!string.IsNullOrWhiteSpace(convModel) && !State.Models.Any(m => m.Id == convModel))
+                        {
+                            <option value="@convModel">@convModel</option>
+                        }
+                        @foreach (var model in State.Models)
+                        {
+                            <option value="@model.Id">@model.Id</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="convTemperature">Temperature override</label>
+                        <input id="convTemperature" type="number" step="0.1" min="0" max="2" @bind="convTemperature" placeholder="@(State.Settings.Temperature?.ToString() ?? "Global")" />
+                    </div>
+                    <div class="field">
+                        <label for="convMaxTokens">Max tokens override</label>
+                        <input id="convMaxTokens" type="number" min="1" @bind="convMaxTokens" placeholder="@(State.Settings.MaxTokens?.ToString() ?? "Global")" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="convSystemPrompt">System prompt override</label>
+                    <textarea id="convSystemPrompt" @bind="convSystemPrompt" placeholder="Leave empty to use the global system prompt."></textarea>
+                    <div class="field-hint">Overrides global settings for “@(State.Current?.Title ?? "New chat")” only.</div>
+                </div>
+
+                <div class="settings-group-label">Appearance and data</div>
+
+                <div class="settings-inline-row">
+                    <div>
+                        <strong>Theme</strong>
+                        <div class="field-hint">Switch between light and dark appearance.</div>
+                    </div>
+                    <button class="btn" @onclick="State.ToggleTheme">
+                        <AppIcon Name="@(State.Theme == "dark" ? "sun" : "moon")" Size="16" />
+                        <span>@(State.Theme == "dark" ? "Dark" : "Light")</span>
+                    </button>
+                </div>
+
+                <div class="settings-inline-row">
+                    <div>
+                        <strong>Conversation data</strong>
+                        <div class="field-hint">Export or import your chats. Nothing leaves this browser.</div>
+                    </div>
+                    <div class="data-actions">
+                        <button class="btn btn-sm" @onclick="ExportMarkdown" title="Export current conversation as Markdown">
+                            <AppIcon Name="download" Size="14" /><span>.md</span>
+                        </button>
+                        <button class="btn btn-sm" @onclick="ExportJson" title="Export all conversations as JSON">
+                            <AppIcon Name="download" Size="14" /><span>.json</span>
+                        </button>
+                        <label class="btn btn-sm" for="importFile" title="Import conversations from JSON">
+                            <AppIcon Name="upload" Size="14" /><span>Import</span>
+                        </label>
+                        <InputFile id="importFile" class="sr-only" accept=".json,application/json" OnChange="ImportJson" />
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(notice))
+                {
+                    <div class="settings-notice @(noticeIsError ? "error" : "")" role="status">@notice</div>
+                }
             </div>
 
             <div class="modal-footer">
-                <div class="inline-note">
-                    <span>Local storage only.</span>
+                <div class="modal-footer-actions">
+                    <button class="btn btn-ghost btn-sm" @onclick="ResetConversationOverrides" disabled="@(!HasConversationOverrides)">Reset chat overrides</button>
                 </div>
                 <div class="modal-footer-right">
-                    <button class="btn" @onclick="RefreshModels" disabled="@IsLoadingModels">
+                    <button class="btn" @onclick="RefreshModels" disabled="@State.IsLoadingModels">
                         <AppIcon Name="refresh" Size="16" />
-                        <span>@(IsLoadingModels ? "Loading..." : "Refresh models")</span>
+                        <span>@(State.IsLoadingModels ? "Loading..." : "Refresh models")</span>
                     </button>
                     <button class="btn" @onclick="Close">Cancel</button>
                     <button class="btn btn-primary" @onclick="Save">Save settings</button>
@@ -80,15 +163,36 @@
 
 @code {
     [Parameter] public bool Open { get; set; }
-    [Parameter] public ChatSettings Value { get; set; } = new();
-    [Parameter] public IReadOnlyList<RodiumAi.Domain.ModelInfo> Models { get; set; } = Array.Empty<RodiumAi.Domain.ModelInfo>();
-    [Parameter] public bool IsLoadingModels { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
-    [Parameter] public EventCallback<ChatSettings> OnSave { get; set; }
-    [Parameter] public EventCallback OnRefreshModels { get; set; }
 
+    private ElementReference modalRef;
     private ChatSettings edit = new();
+    private string convModel = "";
+    private double? convTemperature;
+    private int? convMaxTokens;
+    private string convSystemPrompt = "";
     private bool wasOpen;
+    private bool lastRenderedOpen;
+    private string? notice;
+    private bool noticeIsError;
+
+    protected override void OnInitialized()
+    {
+        State.OnChange += HandleStateChanged;
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.OnChange -= HandleStateChanged;
+    }
+
+    private bool HasConversationOverrides =>
+        !string.IsNullOrWhiteSpace(convModel) ||
+        convTemperature.HasValue ||
+        convMaxTokens.HasValue ||
+        !string.IsNullOrWhiteSpace(convSystemPrompt);
 
     protected override void OnParametersSet()
     {
@@ -96,20 +200,118 @@
         {
             edit = new ChatSettings
             {
-                ApiKey = Value.ApiKey,
-                BaseUrl = Value.BaseUrl,
-                DefaultModel = Value.DefaultModel,
-                Temperature = Value.Temperature,
-                MaxTokens = Value.MaxTokens,
-                SystemPrompt = Value.SystemPrompt
+                ApiKey = State.Settings.ApiKey,
+                BaseUrl = State.Settings.BaseUrl,
+                DefaultModel = State.Settings.DefaultModel,
+                Temperature = State.Settings.Temperature,
+                MaxTokens = State.Settings.MaxTokens,
+                SystemPrompt = State.Settings.SystemPrompt
             };
+            convModel = State.Current?.Model ?? "";
+            convTemperature = State.Current?.Temperature;
+            convMaxTokens = State.Current?.MaxTokens;
+            convSystemPrompt = State.Current?.SystemPrompt ?? "";
+            notice = null;
         }
         wasOpen = Open;
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Open && !lastRenderedOpen)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("chatUi.saveFocus");
+                await JS.InvokeVoidAsync("chatUi.focusFirst", modalRef);
+            }
+            catch { }
+        }
+        else if (!Open && lastRenderedOpen)
+        {
+            try { await JS.InvokeVoidAsync("chatUi.restoreFocus"); } catch { }
+        }
+        lastRenderedOpen = Open;
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (!Open) return;
+        string action;
+        try { action = await JS.InvokeAsync<string>("chatUi.handleModalKey", modalRef, e.Key, e.ShiftKey); }
+        catch { action = ""; }
+        if (action == "escape") await Close();
+    }
+
+    private async Task Save()
+    {
+        await State.SaveSettingsAsync(edit);
+        State.UpdateConversationSettings(new Conversation
+        {
+            Model = convModel,
+            Temperature = convTemperature,
+            MaxTokens = convMaxTokens,
+            SystemPrompt = convSystemPrompt
+        });
+        await State.PersistAsync();
+        await Close();
+    }
+
+    private void ResetConversationOverrides()
+    {
+        State.ResetConversationSettings();
+        convModel = "";
+        convTemperature = null;
+        convMaxTokens = null;
+        convSystemPrompt = "";
+        notice = "Chat overrides reset to global defaults.";
+        noticeIsError = false;
+    }
+
+    private async Task RefreshModels()
+    {
+        await State.LoadModelsAsync();
+    }
+
+    private async Task ExportMarkdown()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatUi.download", "rodiumai-chat.md", State.ExportCurrentAsMarkdown(), "text/markdown;charset=utf-8");
+            notice = "Current conversation exported as Markdown.";
+            noticeIsError = false;
+        }
+        catch { }
+    }
+
+    private async Task ExportJson()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatUi.download", "rodiumai-conversations.json", State.ExportAllAsJson(), "application/json;charset=utf-8");
+            notice = "All conversations exported as JSON.";
+            noticeIsError = false;
+        }
+        catch { }
+    }
+
+    private async Task ImportJson(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024));
+            var text = await reader.ReadToEndAsync();
+            var count = State.ImportFromJson(text);
+            await State.PersistAsync();
+            notice = $"Imported {count} conversation(s).";
+            noticeIsError = false;
+        }
+        catch (Exception ex)
+        {
+            notice = ex is InvalidDataException ? ex.Message : $"Import failed: {ex.Message}";
+            noticeIsError = true;
+        }
+    }
+
     private Task Close() => OnClose.InvokeAsync();
-
-    private Task Save() => OnSave.InvokeAsync(edit);
-
-    private Task RefreshModels() => OnRefreshModels.InvokeAsync();
 }

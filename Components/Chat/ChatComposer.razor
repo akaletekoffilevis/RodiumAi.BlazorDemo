@@ -11,10 +11,11 @@
         }
         <div class="composer-box">
             <textarea @ref="textareaRef"
-                      @bind="Text"
-                      @bind:event="oninput"
+                      value="@Text"
+                      @oninput="HandleInput"
                       @onkeydown="HandleKeyDown"
                       placeholder="Send a message to RodiumAI..."
+                      aria-label="Message"
                       rows="1"
                       disabled="@Disabled"></textarea>
 
@@ -52,9 +53,14 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender)
-        {
-            try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
-        }
+            await ResizeAsync();
+    }
+
+    private async Task HandleInput(ChangeEventArgs e)
+    {
+        Text = e.Value?.ToString() ?? "";
+        await TextChanged.InvokeAsync(Text);
+        await ResizeAsync();
     }
 
     private async Task HandleKeyDown(KeyboardEventArgs e)
@@ -77,25 +83,33 @@
 
         Text = "";
         await TextChanged.InvokeAsync(Text);
-        try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+        await ResizeAsync();
+        await FocusAsync();
     }
 
     private async Task CancelEdit()
     {
         await OnCancelEdit.InvokeAsync();
-        try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+        await ResizeAsync();
+        await FocusAsync();
     }
 
     public async Task SetTextAsync(string value)
     {
         Text = value ?? "";
         await TextChanged.InvokeAsync(Text);
-        try
-        {
-            await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef);
-            await JS.InvokeVoidAsync("chatUi.focus", textareaRef);
-        }
-        catch { }
+        await ResizeAsync();
+        await FocusAsync();
         StateHasChanged();
+    }
+
+    private async Task ResizeAsync()
+    {
+        try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+    }
+
+    private async Task FocusAsync()
+    {
+        try { await JS.InvokeVoidAsync("chatUi.focus", textareaRef); } catch { }
     }
 }

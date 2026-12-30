@@ -12,17 +12,15 @@
 
     <Sidebar Open="_sidebarOpen"
              OnClose="CloseSidebar"
-             OnOpenSettings="OpenSettings"
-             OnChanged="PersistStateAsync" />
+             OnOpenSettings="OpenSettings" />
 
     <main class="main">
         <ChatHeader OnOpenSettings="OpenSettings"
-                    OnToggleSidebar="ToggleSidebar"
-                    OnChanged="PersistStateAsync" />
+                    OnToggleSidebar="ToggleSidebar" />
 
         @if (!string.IsNullOrWhiteSpace(State.StatusMessage))
         {
-            <div class="status-banner @(State.StatusMessage.Contains("Error", StringComparison.OrdinalIgnoreCase) || State.StatusMessage.Contains("Could not", StringComparison.OrdinalIgnoreCase) ? "error" : "")">
+            <div class="status-banner @(State.StatusMessage.Contains("Error", StringComparison.OrdinalIgnoreCase) || State.StatusMessage.Contains("Could not", StringComparison.OrdinalIgnoreCase) ? "error" : "")" role="status">
                 <span style="margin-top:2px;display:inline-flex;"><AppIcon Name="alert" Size="16" /></span>
                 <span>@State.StatusMessage</span>
             </div>
@@ -47,13 +45,7 @@
     </main>
 </div>
 
-<SettingsDialog Open="_settingsOpen"
-                Value="State.Settings"
-                Models="State.Models"
-                IsLoadingModels="State.IsLoadingModels"
-                OnClose="CloseSettings"
-                OnSave="SaveSettingsAsync"
-                OnRefreshModels="RefreshModelsAsync" />
+<SettingsDialog Open="_settingsOpen" OnClose="CloseSettings" />
 
 @code {
     private bool _sidebarOpen;
@@ -61,7 +53,7 @@
     private bool _isEditing;
     private string draft = "";
     private ChatComposer? composer;
-    private bool _initialized;
+    private string? _lastTheme;
 
     protected override void OnInitialized()
     {
@@ -72,11 +64,22 @@
     {
         if (firstRender)
         {
-            await State.InitializeAsync(JS);
-            _initialized = true;
+            await State.InitializeAsync();
+            _lastTheme = State.Theme;
+            await ApplyThemeAsync(State.Theme);
             StateHasChanged();
             await State.LoadModelsAsync();
         }
+        else if (_lastTheme != State.Theme)
+        {
+            _lastTheme = State.Theme;
+            await ApplyThemeAsync(State.Theme);
+        }
+    }
+
+    private async Task ApplyThemeAsync(string theme)
+    {
+        try { await JS.InvokeVoidAsync("chatUi.applyTheme", theme); } catch { }
     }
 
     private void HandleStateChanged()
@@ -95,41 +98,23 @@
 
     private void CloseSettings() => _settingsOpen = false;
 
-    private async Task PersistStateAsync()
-    {
-        if (_initialized)
-            await State.PersistAsync(JS);
-    }
-
-    private async Task SaveSettingsAsync(ChatSettings settings)
-    {
-        _settingsOpen = false;
-        await State.SaveSettingsAsync(settings, JS);
-    }
-
-    private async Task RefreshModelsAsync()
-    {
-        await State.LoadModelsAsync();
-        await State.PersistAsync(JS);
-    }
-
     private async Task SendAsync(string text)
     {
         _isEditing = false;
-        await State.SendAsync(text, JS);
+        await State.SendAsync(text);
     }
 
     private async Task SendEditedAsync(string text)
     {
         _isEditing = false;
-        await State.EditLastUserAndSendAsync(text, JS);
+        await State.EditLastUserAndSendAsync(text);
     }
 
     private void Stop() => State.Stop();
 
     private async Task RegenerateAsync()
     {
-        await State.RegenerateLastAsync(JS);
+        await State.RegenerateLastAsync();
     }
 
     private async Task EditMessage(ChatMessageEntry message)

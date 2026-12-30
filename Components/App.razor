@@ -10,6 +10,9 @@
     <link rel="stylesheet" href="@Assets["RodiumAi.BlazorDemo.styles.css"]" />
     <ImportMap />
     <link rel="icon" type="image/png" href="favicon.png" />
+    <script>
+        try { if (localStorage.getItem('rodiumai.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { }
+    </script>
     <HeadOutlet />
 </head>
 

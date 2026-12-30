@@ -1,4 +1,6 @@
 @inject IJSRuntime JS
+@inject ChatState State
+@implements IDisposable
 
 <div class="messages" @ref="messagesRef">
     @if (Messages.Count == 0 && !IsStreaming)
@@ -63,6 +65,18 @@
     private ElementReference messagesRef;
     private int _lastCount = -1;
     private string? _lastContent;
+
+    protected override void OnInitialized()
+    {
+        State.OnChange += HandleStateChanged;
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        State.OnChange -= HandleStateChanged;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

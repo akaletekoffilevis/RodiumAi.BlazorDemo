@@ -17,6 +17,9 @@ public sealed class Conversation
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public string? Model { get; set; }
+    public double? Temperature { get; set; }
+    public int? MaxTokens { get; set; }
+    public string? SystemPrompt { get; set; }
     public List<ChatMessageEntry> Messages { get; set; } = new();
 }
 
@@ -27,4 +30,11 @@ public sealed class ChatMessageEntry
     public string Content { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool IsError { get; set; }
+}
+
+public sealed class ChatExportEnvelope
+{
+    public int Version { get; set; } = 1;
+    public DateTime ExportedAt { get; set; } = DateTime.UtcNow;
+    public List<Conversation> Conversations { get; set; } = new();
 }
