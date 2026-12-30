@@ -1,0 +1,67 @@
+@inject ChatState State
+
+<header class="chat-header">
+    <div class="chat-header-left">
+        <button class="icon-btn bordered mobile-menu-btn" title="Open conversations" @onclick="OnToggleSidebar">
+            <AppIcon Name="menu" />
+        </button>
+        <div class="chat-title-wrap">
+            <h1 class="chat-title">@(State.Current?.Title ?? "RodiumAI Demo")</h1>
+            <div class="chat-subtitle">
+                @if (State.IsStreaming)
+                {
+                    <span>Generating response...</span>
+                }
+                else
+                {
+                    <span>@State.EffectiveModel</span>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="chat-header-right">
+        <select class="model-select" value="@SelectedModel" @onchange="OnModelChanged" title="Model">
+            @if (State.Models.Count == 0)
+            {
+                if (!string.IsNullOrWhiteSpace(State.Settings.DefaultModel))
+                {
+                    <option value="@State.Settings.DefaultModel">@State.Settings.DefaultModel</option>
+                }
+                else
+                {
+                    <option value="">Default model</option>
+                }
+            }
+            else
+            {
+                @foreach (var model in State.Models)
+                {
+                    <option value="@model.Id">@model.Id</option>
+                }
+            }
+        </select>
+
+        <button class="icon-btn bordered" title="Settings" @onclick="OnOpenSettings">
+            <AppIcon Name="settings" />
+        </button>
+    </div>
+</header>
+
+@code {
+    [Parameter] public EventCallback OnOpenSettings { get; set; }
+    [Parameter] public EventCallback OnToggleSidebar { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private string SelectedModel => !string.IsNullOrWhiteSpace(State.Current?.Model)
+        ? State.Current!.Model!
+        : State.EffectiveModel;
+
+    private async Task OnModelChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString() ?? "";
+        if (string.IsNullOrWhiteSpace(value)) return;
+        State.SetConversationModel(value);
+        await OnChanged.InvokeAsync();
+    }
+}

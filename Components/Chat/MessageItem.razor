@@ -1,0 +1,59 @@
+@using RodiumAi.BlazorDemo.Services
+
+<div class="message @(Message.Role == "user" ? "user" : "assistant")">
+    <div class="avatar @(Message.Role == "user" ? "user" : "assistant")">
+        <AppIcon Name="@(Message.Role == "user" ? "user" : "bot")" Size="16" />
+    </div>
+
+    <div class="message-body">
+        <div class="message-meta">
+            <span class="message-role">@(Message.Role == "user" ? "You" : "RodiumAI")</span>
+            <span>@FormatTime(Message.CreatedAt)</span>
+        </div>
+
+        <div class="bubble @(Message.IsError ? "error" : "")">
+            @((MarkupString)MarkdownRenderer.ToSafeHtml(Message.Content))
+            @if (IsStreaming)
+            {
+                <span class="stream-cursor"></span>
+            }
+        </div>
+
+        @if (!IsStreaming)
+        {
+            <div class="msg-actions">
+                <button class="msg-action-btn" title="Copy message" @onclick="() => OnCopy.InvokeAsync(Message.Content)">
+                    <AppIcon Name="copy" Size="15" />
+                </button>
+                @if (Message.Role == "assistant" && IsLastAssistant)
+                {
+                    <button class="msg-action-btn" title="Regenerate response" @onclick="() => OnRegenerate.InvokeAsync()">
+                        <AppIcon Name="refresh" Size="15" />
+                    </button>
+                }
+                @if (Message.Role == "user" && IsLastUser)
+                {
+                    <button class="msg-action-btn" title="Edit message" @onclick="() => OnEdit.InvokeAsync(Message)">
+                        <AppIcon Name="edit" Size="15" />
+                    </button>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public ChatMessageEntry Message { get; set; } = default!;
+    [Parameter] public bool IsLastAssistant { get; set; }
+    [Parameter] public bool IsLastUser { get; set; }
+    [Parameter] public bool IsStreaming { get; set; }
+    [Parameter] public EventCallback<string> OnCopy { get; set; }
+    [Parameter] public EventCallback OnRegenerate { get; set; }
+    [Parameter] public EventCallback<ChatMessageEntry> OnEdit { get; set; }
+
+    private static string FormatTime(DateTime dt)
+    {
+        var local = dt.Kind == DateTimeKind.Utc ? dt.ToLocalTime() : dt;
+        return local.ToString("HH:mm");
+    }
+}

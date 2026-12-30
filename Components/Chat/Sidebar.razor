@@ -1,0 +1,173 @@
+@inject ChatState State
+
+<aside class="sidebar @(Open ? "open" : "")">
+    <div class="sidebar-header">
+        <div class="sidebar-brand-row">
+            <div class="brand">
+                <div class="brand-mark">
+                    <AppIcon Name="spark" Size="18" />
+                </div>
+                <div class="brand-name">
+                    <strong>RodiumAI Demo</strong>
+                    <span>Daily chat workspace</span>
+                </div>
+            </div>
+            <button class="icon-btn bordered" title="New chat" @onclick="CreateNewChat">
+                <AppIcon Name="plus" />
+            </button>
+        </div>
+
+        <div class="sidebar-search">
+            <span class="search-icon"><AppIcon Name="search" Size="16" /></span>
+            <input type="text" placeholder="Search conversations..." @bind="search" @bind:event="oninput" />
+        </div>
+    </div>
+
+    <div class="sidebar-section-label">Conversations</div>
+
+    <div class="conv-list">
+        @foreach (var conv in FilteredConversations)
+        {
+            <div class="conv-item @(State.CurrentConversationId == conv.Id ? "active" : "")" @key="conv.Id">
+                <button class="conv-item-main" style="all:unset;display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer;" @onclick="() => Select(conv.Id)">
+                    <span class="conv-item-icon"><AppIcon Name="chat" Size="16" /></span>
+                    <span class="conv-item-body">
+                        @if (renamingId == conv.Id)
+                        {
+                            <input class="rename-input" @bind="renameValue" @bind:event="oninput" @onclick:stopPropagation="true" @onkeydown="(e) => HandleRenameKey(e, conv.Id)" />
+                        }
+                        else
+                        {
+                            <span class="conv-title" title="@conv.Title">@conv.Title</span>
+                            <span class="conv-meta">@FormatDate(conv.UpdatedAt)</span>
+                        }
+                    </span>
+                </button>
+                <div class="conv-actions">
+                    @if (renamingId == conv.Id)
+                    {
+                        <button class="conv-action-btn" title="Save" @onclick="() => SaveRename(conv.Id)"><AppIcon Name="check" Size="14" /></button>
+                        <button class="conv-action-btn" title="Cancel" @onclick="CancelRename"><AppIcon Name="close" Size="14" /></button>
+                    }
+                    else
+                    {
+                        <button class="conv-action-btn" title="Rename" @onclick="() => StartRename(conv)"><AppIcon Name="edit" Size="14" /></button>
+                        <button class="conv-action-btn danger" title="Delete" @onclick="() => ConfirmDelete(conv.Id)"><AppIcon Name="trash" Size="14" /></button>
+                    }
+                </div>
+            </div>
+            @if (pendingDeleteId == conv.Id)
+            {
+                <div class="delete-confirm">
+                    <span>Delete this conversation?</span>
+                    <div class="delete-confirm-actions">
+                        <button class="btn btn-sm" @onclick="CancelDelete">Cancel</button>
+                        <button class="btn btn-sm btn-danger" @onclick="() => Delete(conv.Id)">Delete</button>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    <div class="sidebar-footer">
+        <div class="status-pill" title="@(State.HasApiKey ? "API key configured" : "No API key configured")">
+            <span class="status-dot @(State.HasApiKey ? "ok" : "")"></span>
+            <span>@(State.HasApiKey ? "API key configured" : "No API key")</span>
+        </div>
+        <button class="icon-btn" title="Settings" @onclick="OnOpenSettings">
+            <AppIcon Name="settings" />
+        </button>
+    </div>
+</aside>
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnOpenSettings { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private string search = "";
+    private string? renamingId;
+    private string renameValue = "";
+    private string? pendingDeleteId;
+
+    private IEnumerable<Conversation> FilteredConversations
+    {
+        get
+        {
+            var items = State.Conversations.OrderByDescending(c => c.UpdatedAt);
+            if (string.IsNullOrWhiteSpace(search)) return items;
+            var q = search.Trim();
+            return items.Where(c =>
+                (c.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                c.Messages.Any(m => m.Content?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+    }
+
+    private async Task CreateNewChat()
+    {
+        State.NewConversation();
+        pendingDeleteId = null;
+        renamingId = null;
+        await OnChanged.InvokeAsync();
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task Select(string id)
+    {
+        State.SelectConversation(id);
+        await OnChanged.InvokeAsync();
+        await OnClose.InvokeAsync();
+    }
+
+    private void StartRename(Conversation conv)
+    {
+        renamingId = conv.Id;
+        renameValue = conv.Title;
+        pendingDeleteId = null;
+    }
+
+    private async Task SaveRename(string id)
+    {
+        State.RenameConversation(id, renameValue);
+        renamingId = null;
+        await OnChanged.InvokeAsync();
+    }
+
+    private void CancelRename()
+    {
+        renamingId = null;
+        renameValue = "";
+    }
+
+    private async Task HandleRenameKey(KeyboardEventArgs e, string id)
+    {
+        if (e.Key == "Enter") await SaveRename(id);
+        if (e.Key == "Escape") CancelRename();
+    }
+
+    private void ConfirmDelete(string id)
+    {
+        pendingDeleteId = pendingDeleteId == id ? null : id;
+        renamingId = null;
+    }
+
+    private void CancelDelete() => pendingDeleteId = null;
+
+    private async Task Delete(string id)
+    {
+        State.DeleteConversation(id);
+        pendingDeleteId = null;
+        await OnChanged.InvokeAsync();
+    }
+
+    private static string FormatDate(DateTime dt)
+    {
+        var local = dt.Kind == DateTimeKind.Utc ? dt.ToLocalTime() : dt;
+        var now = DateTime.Now;
+        if (local.Date == now.Date) return local.ToString("HH:mm");
+        if (local.Date == now.Date.AddDays(-1)) return "Yesterday";
+        if ((now.Date - local.Date).TotalDays < 7) return local.ToString("ddd");
+        return local.ToString("MMM d");
+    }
+}

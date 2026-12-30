@@ -1,0 +1,101 @@
+@inject IJSRuntime JS
+
+<div class="composer">
+    <div class="composer-inner">
+        @if (IsEditing)
+        {
+            <div class="editing-bar">
+                <span>Editing last message</span>
+                <button class="btn btn-ghost btn-sm" @onclick="CancelEdit">Cancel</button>
+            </div>
+        }
+        <div class="composer-box">
+            <textarea @ref="textareaRef"
+                      @bind="Text"
+                      @bind:event="oninput"
+                      @onkeydown="HandleKeyDown"
+                      placeholder="Send a message to RodiumAI..."
+                      rows="1"
+                      disabled="@Disabled"></textarea>
+
+            @if (IsStreaming)
+            {
+                <button class="send-btn stop" @onclick="OnStop" title="Stop generating" aria-label="Stop generating">
+                    <AppIcon Name="stop" Size="18" />
+                </button>
+            }
+            else
+            {
+                <button class="send-btn" @onclick="Submit" disabled="@(!CanSend || Disabled || string.IsNullOrWhiteSpace(Text))" title="@(CanSend ? "Send message" : "Configure API key in Settings")" aria-label="Send message">
+                    <AppIcon Name="send" Size="18" />
+                </button>
+            }
+        </div>
+        <div class="composer-hint">Enter to send, Shift+Enter for a new line. Responses are generated via RodiumAI.</div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool CanSend { get; set; } = true;
+    [Parameter] public bool IsStreaming { get; set; }
+    [Parameter] public bool IsEditing { get; set; }
+    [Parameter] public string Text { get; set; } = "";
+    [Parameter] public EventCallback<string> TextChanged { get; set; }
+    [Parameter] public EventCallback<string> OnSend { get; set; }
+    [Parameter] public EventCallback<string> OnEditSend { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+    [Parameter] public EventCallback OnCancelEdit { get; set; }
+
+    private ElementReference textareaRef;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+        }
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey)
+        {
+            await Submit();
+        }
+    }
+
+    private async Task Submit()
+    {
+        var value = (Text ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(value) || Disabled || IsStreaming) return;
+
+        if (IsEditing)
+            await OnEditSend.InvokeAsync(value);
+        else
+            await OnSend.InvokeAsync(value);
+
+        Text = "";
+        await TextChanged.InvokeAsync(Text);
+        try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+    }
+
+    private async Task CancelEdit()
+    {
+        await OnCancelEdit.InvokeAsync();
+        try { await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef); } catch { }
+    }
+
+    public async Task SetTextAsync(string value)
+    {
+        Text = value ?? "";
+        await TextChanged.InvokeAsync(Text);
+        try
+        {
+            await JS.InvokeVoidAsync("chatUi.autoResize", textareaRef);
+            await JS.InvokeVoidAsync("chatUi.focus", textareaRef);
+        }
+        catch { }
+        StateHasChanged();
+    }
+}

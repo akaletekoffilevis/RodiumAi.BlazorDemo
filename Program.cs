@@ -1,4 +1,5 @@
 using RodiumAi.BlazorDemo.Components;
+using RodiumAi.BlazorDemo.Services;
 using RodiumAi.Sdk;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -17,6 +18,7 @@ builder.Services.AddRodiumAi(o =>
     o.Timeout = TimeSpan.FromSeconds(60);
     o.StreamTimeout = TimeSpan.FromMinutes(2);
 });
+builder.Services.AddScoped<ChatState>();
 
 var app = builder.Build();
 

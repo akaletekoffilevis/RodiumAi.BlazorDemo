@@ -1,0 +1,96 @@
+@inject IJSRuntime JS
+
+<div class="messages" @ref="messagesRef">
+    @if (Messages.Count == 0 && !IsStreaming)
+    {
+        <div class="empty-state">
+            <div class="empty-card">
+                <div class="empty-icon">
+                    <AppIcon Name="spark" Size="28" />
+                </div>
+                <h2>RodiumAI Demo</h2>
+                <p>A clean, local-first chat workspace. Pick a model, write a prompt, and keep your conversations organized in this browser.</p>
+                <div class="empty-suggestions">
+                    <span class="suggestion-chip">Ask a question</span>
+                    <span class="suggestion-chip">Draft content</span>
+                    <span class="suggestion-chip">Debug code</span>
+                    <span class="suggestion-chip">Brainstorm ideas</span>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="messages-inner">
+            @foreach (var message in Messages)
+            {
+                var isStreamingMessage = IsStreaming && message.Role == "assistant" && ReferenceEquals(message, Messages.LastOrDefault());
+                <MessageItem Message="message"
+                             IsLastAssistant="IsLastAssistant(message)"
+                             IsLastUser="IsLastUser(message)"
+                             IsStreaming="isStreamingMessage"
+                             OnCopy="OnCopy"
+                             OnRegenerate="OnRegenerate"
+                             OnEdit="OnEdit" />
+            }
+
+            @if (IsStreaming && (Messages.Count == 0 || Messages.LastOrDefault()?.Role != "assistant"))
+            {
+                <div class="message assistant">
+                    <div class="avatar assistant"><AppIcon Name="bot" Size="16" /></div>
+                    <div class="message-body">
+                        <div class="message-meta">
+                            <span class="message-role">RodiumAI</span>
+                            <span>Thinking...</span>
+                        </div>
+                        <div class="bubble">
+                            <div class="typing-indicator"><span></span><span></span><span></span></div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<ChatMessageEntry> Messages { get; set; } = Array.Empty<ChatMessageEntry>();
+    [Parameter] public bool IsStreaming { get; set; }
+    [Parameter] public EventCallback<string> OnCopy { get; set; }
+    [Parameter] public EventCallback OnRegenerate { get; set; }
+    [Parameter] public EventCallback<ChatMessageEntry> OnEdit { get; set; }
+
+    private ElementReference messagesRef;
+    private int _lastCount = -1;
+    private string? _lastContent;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var last = Messages.LastOrDefault();
+        var lastContent = last?.Content;
+        var count = Messages.Count;
+        if (firstRender || count != _lastCount || lastContent != _lastContent || IsStreaming)
+        {
+            _lastCount = count;
+            _lastContent = lastContent;
+            try
+            {
+                await JS.InvokeVoidAsync("chatUi.bindCodeCopy", messagesRef);
+                await JS.InvokeVoidAsync("chatUi.scrollToBottom", messagesRef, firstRender);
+            }
+            catch { }
+        }
+    }
+
+    private bool IsLastAssistant(ChatMessageEntry message)
+    {
+        var last = Messages.LastOrDefault(m => m.Role == "assistant");
+        return last is not null && ReferenceEquals(last, message);
+    }
+
+    private bool IsLastUser(ChatMessageEntry message)
+    {
+        var last = Messages.LastOrDefault(m => m.Role == "user");
+        return last is not null && ReferenceEquals(last, message);
+    }
+}

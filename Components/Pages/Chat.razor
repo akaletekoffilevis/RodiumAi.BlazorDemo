@@ -1,269 +1,159 @@
 @page "/"
 @page "/chat"
 @rendermode InteractiveServer
-@using RodiumAi.Sdk
-@using RodiumAi.Application
-@using RodiumAi.Domain
-@using System.Text.Json
-@inject RodiumAiClient Client
+@implements IDisposable
+@inject ChatState State
 @inject IJSRuntime JS
 
-<PageTitle>RodiumAI Chat</PageTitle>
+<PageTitle>RodiumAI Demo</PageTitle>
 
-<div class="chat-app">
-    <div class="top-settings">
-        <button class="icon-btn" @onclick="() => showSettings = true" title="Settings">⚙</button>
-    </div>
+<div class="app-shell">
+    <div class="drawer-overlay @(_sidebarOpen ? "show" : "")" @onclick="CloseSidebar"></div>
 
-    <div class="chat-messages" @ref="messagesDiv">
-        @if (messages.Count == 0 && !isBusy)
-        {
-            <div class="empty-state">
-                <h2>RodiumAI Chat</h2>
-                <p>Choose a model in settings and start typing.</p>
-            </div>
-        }
-        @foreach (var m in messages)
-        {
-            <div class="msg @m.Role">
-                <div class="avatar">@(m.Role == "user" ? "U" : "AI")</div>
-                <div class="bubble">@m.Content</div>
-            </div>
-        }
-        @if (isBusy && !string.IsNullOrEmpty(streamingText))
-        {
-            <div class="msg assistant">
-                <div class="avatar">AI</div>
-                <div class="bubble">@streamingText</div>
-            </div>
-        }
-        @if (isBusy && string.IsNullOrEmpty(streamingText))
-        {
-            <div class="msg assistant">
-                <div class="avatar">AI</div>
-                <div class="bubble typing">…</div>
-            </div>
-        }
-        @if (!string.IsNullOrEmpty(error))
-        {
-            <div class="msg error">
-                <div class="bubble">@error</div>
-            </div>
-        }
-    </div>
+    <Sidebar Open="_sidebarOpen"
+             OnClose="CloseSidebar"
+             OnOpenSettings="OpenSettings"
+             OnChanged="PersistStateAsync" />
 
-    <div class="input-bar">
-        <textarea @bind="prompt" @bind:event="oninput" rows="1" placeholder="Send a message…" disabled="@isBusy"
-                  @onkeydown="HandleKey"></textarea>
-        <button class="send-btn" @onclick="Send" disabled="@isBusy" title="Send">➤</button>
-    </div>
+    <main class="main">
+        <ChatHeader OnOpenSettings="OpenSettings"
+                    OnToggleSidebar="ToggleSidebar"
+                    OnChanged="PersistStateAsync" />
+
+        @if (!string.IsNullOrWhiteSpace(State.StatusMessage))
+        {
+            <div class="status-banner @(State.StatusMessage.Contains("Error", StringComparison.OrdinalIgnoreCase) || State.StatusMessage.Contains("Could not", StringComparison.OrdinalIgnoreCase) ? "error" : "")">
+                <span style="margin-top:2px;display:inline-flex;"><AppIcon Name="alert" Size="16" /></span>
+                <span>@State.StatusMessage</span>
+            </div>
+        }
+
+        <MessageList Messages="State.Messages"
+                     IsStreaming="State.IsStreaming"
+                     OnCopy="CopyMessageAsync"
+                     OnRegenerate="RegenerateAsync"
+                     OnEdit="EditMessage" />
+
+        <ChatComposer @ref="composer"
+                      @bind-Text="draft"
+                      Disabled="State.IsStreaming"
+                      CanSend="State.HasApiKey"
+                      IsStreaming="State.IsStreaming"
+                      IsEditing="_isEditing"
+                      OnSend="SendAsync"
+                      OnEditSend="SendEditedAsync"
+                      OnStop="Stop"
+                      OnCancelEdit="CancelEdit" />
+    </main>
 </div>
 
-@if (showSettings)
-{
-    <div class="modal-backdrop" @onclick="() => showSettings = false">
-        <div class="modal" @onclick:stopPropagation="true">
-            <h2>Settings</h2>
-            <label>API Key</label>
-            <input type="password" @bind="settingsKey" placeholder="rd_sk_…" />
-            <label>Model</label>
-            <select @bind="settingsModel">
-                @if (models is null)
-                {
-                    <option>Loading…</option>
-                }
-                else if (models.Count == 0)
-                {
-                    <option>No models available (check API key)</option>
-                }
-                else
-                {
-                    @foreach (var m in models)
-                    {
-                        <option value="@m.Id">@m.Id</option>
-                    }
-                }
-            </select>
-            <label>Base URL (optional)</label>
-            <input type="text" @bind="settingsBaseUrl" placeholder="https://api.rodiumai.io/v1" />
-            <div class="modal-actions">
-                <button class="btn btn-secondary" @onclick="() => showSettings = false">Cancel</button>
-                <button class="btn btn-primary" @onclick="SaveSettings">Save</button>
-            </div>
-            @if (!string.IsNullOrEmpty(settingsMsg))
-            {
-                <p class="settings-msg">@settingsMsg</p>
-            }
-        </div>
-    </div>
-}
-
-<style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { height: 100%; overflow: hidden; }
-    .chat-app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #fff; color: #1f2937; max-width: 900px; margin: 0 auto; width: 100%; overflow: hidden; }
-    .top-settings { display: flex; justify-content: flex-end; padding: 0.5rem 1rem; border-bottom: 1px solid #e5e7eb; }
-    .chat-header { display: none; }
-    .chat-header h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
-    .header-right { display: flex; align-items: center; gap: 0.5rem; }
-    .model-badge { font-size: 0.8rem; color: #6b7280; background: #f3f4f6; padding: 0.2rem 0.6rem; border-radius: 999px; }
-    .icon-btn { background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 0.4rem; border-radius: 0.5rem; }
-    .icon-btn:hover { background: #f3f4f6; }
-    .chat-messages { flex: 1; overflow-y: auto; padding: 1.5rem 1rem; }
-    .empty { text-align: center; color: #9ca3af; margin-top: 4rem; }
-    .empty h2 { color: #1f2937; }
-    .msg { display: flex; gap: 0.75rem; margin-bottom: 1.5rem; max-width: 800px; margin-left: auto; margin-right: auto; width: 100%; }
-    .msg.user { flex-direction: row-reverse; }
-    .avatar { width: 32px; height: 32px; border-radius: 50%; background: #4f46e5; color: white; display: flex; align-items: center; justify-content: center; font-size: 0.7rem; font-weight: 600; flex-shrink: 0; }
-    .msg.user .avatar { background: #10b981; }
-    .bubble { padding: 0.75rem 1rem; border-radius: 0.75rem; line-height: 1.6; white-space: pre-wrap; background: #f3f4f6; flex: 1; min-width: 0; }
-    .msg.user .bubble { background: #dbeafe; }
-    .msg.error .bubble { background: #fee2e2; color: #991b1b; }
-    .typing { color: #9ca3af; }
-    .input-bar { display: flex; align-items: flex-end; gap: 0.5rem; padding: 1rem; border-top: 1px solid #e5e7eb; background: #fff; }
-    .input-bar textarea { flex: 1; padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 0.75rem; font-family: inherit; font-size: 1rem; resize: none; max-height: 200px; line-height: 1.5; }
-    .input-bar textarea:focus { outline: none; border-color: #4f46e5; }
-    .send-btn { padding: 0.75rem 1rem; border: none; border-radius: 0.75rem; background: #4f46e5; color: white; cursor: pointer; font-size: 1.1rem; flex-shrink: 0; height: 44px; }
-    .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; z-index: 50; }
-    .modal { background: white; padding: 1.5rem; border-radius: 0.75rem; width: 90%; max-width: 480px; display: flex; flex-direction: column; gap: 0.5rem; }
-    .modal h2 { margin: 0 0 0.5rem; }
-    .modal label { font-size: 0.85rem; font-weight: 500; color: #374151; margin-top: 0.5rem; }
-    .modal input, .modal select { padding: 0.5rem; border: 1px solid #d1d5db; border-radius: 0.5rem; font-size: 0.95rem; }
-    .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
-    .btn { padding: 0.5rem 1rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 500; }
-    .btn-primary { background: #4f46e5; color: white; }
-    .btn-secondary { background: #e5e7eb; color: #111827; }
-    .settings-msg { color: #059669; font-size: 0.85rem; }
-    @@media (max-width: 600px) {
-        .chat-app { padding: 0.25rem; }
-        .input-bar { padding: 0.5rem; }
-    }
-</style>
+<SettingsDialog Open="_settingsOpen"
+                Value="State.Settings"
+                Models="State.Models"
+                IsLoadingModels="State.IsLoadingModels"
+                OnClose="CloseSettings"
+                OnSave="SaveSettingsAsync"
+                OnRefreshModels="RefreshModelsAsync" />
 
 @code {
-    private class ChatMsg { public ChatMsg() { } public ChatMsg(string role, string content) { Role = role; Content = content; } public string Role { get; set; } = ""; public string Content { get; set; } = ""; }
-    private List<ChatMsg> messages = new();
-    private string prompt = "";
-    private string streamingText = "";
-    private string response = "";
-    private string error = "";
-    private bool isBusy;
-    private bool showSettings;
-    private string settingsKey = "";
-    private string settingsModel = "";
-    private string settingsBaseUrl = "";
-    private string settingsMsg = "";
-    private string settingsError = "";
-    private List<ModelInfo>? models;
-    private string selectedModel = "";
-    private ElementReference messagesDiv;
+    private bool _sidebarOpen;
+    private bool _settingsOpen;
+    private bool _isEditing;
+    private string draft = "";
+    private ChatComposer? composer;
+    private bool _initialized;
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        await LoadSettings();
-        await LoadModels();
+        State.OnChange += HandleStateChanged;
     }
 
-    private async Task LoadSettings()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        try
+        if (firstRender)
         {
-            settingsKey = await JS.InvokeAsync<string>("chatStorage.get", "setting_apiKey") ?? "";
-            settingsModel = await JS.InvokeAsync<string>("chatStorage.get", "setting_model") ?? "";
-            settingsBaseUrl = await JS.InvokeAsync<string>("chatStorage.get", "setting_baseUrl") ?? "";
-            if (!string.IsNullOrEmpty(settingsModel)) selectedModel = settingsModel;
+            await State.InitializeAsync(JS);
+            _initialized = true;
+            StateHasChanged();
+            await State.LoadModelsAsync();
         }
-        catch { }
     }
 
-    private async Task LoadModels()
+    private void HandleStateChanged()
     {
-        try
-        {
-            var key = !string.IsNullOrWhiteSpace(settingsKey) ? settingsKey : Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
-            if (string.IsNullOrWhiteSpace(key)) { models = new(); return; }
-            var baseUrl = string.IsNullOrWhiteSpace(settingsBaseUrl) ? "https://api.rodiumai.io/v1" : settingsBaseUrl;
-            using var c = new RodiumAiClient(o => { o.ApiKey = key; o.BaseUrl = baseUrl; });
-            models = (await c.Models.ListAsync()).ToList();
-            if (models.Count > 0 && string.IsNullOrEmpty(selectedModel))
-            {
-                selectedModel = models[0].Id;
-                settingsModel = selectedModel;
-            }
-        }
-        catch (Exception ex) { settingsError = ex.Message; models = new(); }
+        InvokeAsync(StateHasChanged);
     }
 
-    private async Task HandleKey(KeyboardEventArgs e)
+    private void ToggleSidebar() => _sidebarOpen = !_sidebarOpen;
+    private void CloseSidebar() => _sidebarOpen = false;
+
+    private void OpenSettings()
     {
-        if (e.Key == "Enter" && !e.ShiftKey) await Send();
+        _settingsOpen = true;
+        _sidebarOpen = false;
     }
 
-    private async Task Send()
+    private void CloseSettings() => _settingsOpen = false;
+
+    private async Task PersistStateAsync()
     {
-        if (string.IsNullOrWhiteSpace(prompt)) return;
-        error = ""; response = ""; streamingText = "";
-        messages.Add(new ChatMsg("user", prompt));
-        var userPrompt = prompt;
-        prompt = "";
-        isBusy = true;
+        if (_initialized)
+            await State.PersistAsync(JS);
+    }
+
+    private async Task SaveSettingsAsync(ChatSettings settings)
+    {
+        _settingsOpen = false;
+        await State.SaveSettingsAsync(settings, JS);
+    }
+
+    private async Task RefreshModelsAsync()
+    {
+        await State.LoadModelsAsync();
+        await State.PersistAsync(JS);
+    }
+
+    private async Task SendAsync(string text)
+    {
+        _isEditing = false;
+        await State.SendAsync(text, JS);
+    }
+
+    private async Task SendEditedAsync(string text)
+    {
+        _isEditing = false;
+        await State.EditLastUserAndSendAsync(text, JS);
+    }
+
+    private void Stop() => State.Stop();
+
+    private async Task RegenerateAsync()
+    {
+        await State.RegenerateLastAsync(JS);
+    }
+
+    private async Task EditMessage(ChatMessageEntry message)
+    {
+        _isEditing = true;
+        draft = message.Content;
+        if (composer is not null)
+            await composer.SetTextAsync(message.Content);
         StateHasChanged();
-        await ScrollToBottom();
-        try
-        {
-            var key = !string.IsNullOrWhiteSpace(settingsKey) ? settingsKey : Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
-            var baseUrl = string.IsNullOrWhiteSpace(settingsBaseUrl) ? "https://api.rodiumai.io/v1" : settingsBaseUrl;
-            using var c = new RodiumAiClient(o => { o.ApiKey = key; o.BaseUrl = baseUrl; o.DefaultModel = selectedModel; });
-            var r = await c.Chat.CompleteAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(userPrompt) }));
-            response = r.Content;
-            messages.Add(new ChatMsg("assistant", response));
-        }
-        catch (Exception ex) { error = ex.Message; }
-        finally { isBusy = false; await ScrollToBottom(); }
     }
 
-    private async Task Stream()
+    private void CancelEdit()
     {
-        if (string.IsNullOrWhiteSpace(prompt)) return;
-        error = ""; response = ""; streamingText = "";
-        messages.Add(new ChatMsg("user", prompt));
-        var userPrompt = prompt;
-        prompt = "";
-        isBusy = true;
-        StateHasChanged();
-        await ScrollToBottom();
-        try
-        {
-            var key = !string.IsNullOrWhiteSpace(settingsKey) ? settingsKey : Environment.GetEnvironmentVariable("RODIUMAI_API_KEY");
-            var baseUrl = string.IsNullOrWhiteSpace(settingsBaseUrl) ? "https://api.rodiumai.io/v1" : settingsBaseUrl;
-            using var c = new RodiumAiClient(o => { o.ApiKey = key; o.BaseUrl = baseUrl; o.DefaultModel = selectedModel; });
-            await foreach (var chunk in c.Chat.CompleteStreamAsync(new ChatCompletionRequest(selectedModel, new[] { ChatMessage.User(userPrompt) })))
-            {
-                if (chunk.Content is not null) streamingText += chunk.Content;
-                StateHasChanged();
-                await ScrollToBottom();
-            }
-            response = streamingText;
-            messages.Add(new ChatMsg("assistant", response));
-            streamingText = "";
-        }
-        catch (Exception ex) { error = ex.Message; }
-        finally { isBusy = false; await ScrollToBottom(); }
+        _isEditing = false;
+        draft = "";
     }
 
-    private async Task ScrollToBottom()
+    private async Task CopyMessageAsync(string content)
     {
-        try { await JS.InvokeVoidAsync("chatScroll.toBottom", messagesDiv); } catch { }
+        try { await JS.InvokeVoidAsync("chatUi.copyText", content); } catch { }
     }
 
-    private async Task SaveSettings()
+    public void Dispose()
     {
-        await JS.InvokeVoidAsync("chatStorage.set", "setting_apiKey", settingsKey);
-        await JS.InvokeVoidAsync("chatStorage.set", "setting_model", settingsModel);
-        await JS.InvokeVoidAsync("chatStorage.set", "setting_baseUrl", settingsBaseUrl);
-        selectedModel = settingsModel;
-        settingsMsg = "Saved.";
-        await LoadModels();
+        State.OnChange -= HandleStateChanged;
     }
 }

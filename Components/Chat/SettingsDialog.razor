@@ -1,0 +1,115 @@
+@if (Open)
+{
+    <div class="modal-backdrop" @onclick="Close">
+        <div class="modal" @onclick:stopPropagation="true">
+            <div class="modal-header">
+                <div>
+                    <h2>Settings</h2>
+                    <p>Configure your RodiumAI connection and defaults. Everything is stored locally in this browser.</p>
+                </div>
+                <button class="icon-btn" title="Close" @onclick="Close">
+                    <AppIcon Name="close" />
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="field">
+                    <label for="apiKey">API key</label>
+                    <input id="apiKey" type="password" @bind="edit.ApiKey" placeholder="rd_sk_..." autocomplete="off" />
+                    <div class="field-hint">Leave empty to use the server environment variable if one is configured.</div>
+                </div>
+
+                <div class="field">
+                    <label for="baseUrl">Base URL</label>
+                    <input id="baseUrl" type="text" @bind="edit.BaseUrl" placeholder="https://api.rodiumai.io/v1" />
+                </div>
+
+                <div class="field">
+                    <label for="model">Default model</label>
+                    @if (Models.Count > 0)
+                    {
+                        <select id="model" @bind="edit.DefaultModel">
+                            <option value="">Select a model</option>
+                            @foreach (var model in Models)
+                            {
+                                <option value="@model.Id">@model.Id</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input id="model" type="text" @bind="edit.DefaultModel" placeholder="openai/gpt-4o" />
+                    }
+                    <div class="field-hint">Used for new conversations unless a chat has its own model.</div>
+                </div>
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="temperature">Temperature (optional)</label>
+                        <input id="temperature" type="number" step="0.1" min="0" max="2" @bind="edit.Temperature" placeholder="e.g. 0.7" />
+                    </div>
+                    <div class="field">
+                        <label for="maxTokens">Max tokens (optional)</label>
+                        <input id="maxTokens" type="number" min="1" @bind="edit.MaxTokens" placeholder="e.g. 1024" />
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="systemPrompt">System prompt (optional)</label>
+                    <textarea id="systemPrompt" @bind="edit.SystemPrompt" placeholder="You are a helpful assistant..."></textarea>
+                    <div class="field-hint">Applied to new messages in every conversation.</div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <div class="inline-note">
+                    <span>Local storage only.</span>
+                </div>
+                <div class="modal-footer-right">
+                    <button class="btn" @onclick="RefreshModels" disabled="@IsLoadingModels">
+                        <AppIcon Name="refresh" Size="16" />
+                        <span>@(IsLoadingModels ? "Loading..." : "Refresh models")</span>
+                    </button>
+                    <button class="btn" @onclick="Close">Cancel</button>
+                    <button class="btn btn-primary" @onclick="Save">Save settings</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public ChatSettings Value { get; set; } = new();
+    [Parameter] public IReadOnlyList<RodiumAi.Domain.ModelInfo> Models { get; set; } = Array.Empty<RodiumAi.Domain.ModelInfo>();
+    [Parameter] public bool IsLoadingModels { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<ChatSettings> OnSave { get; set; }
+    [Parameter] public EventCallback OnRefreshModels { get; set; }
+
+    private ChatSettings edit = new();
+    private bool wasOpen;
+
+    protected override void OnParametersSet()
+    {
+        if (Open && !wasOpen)
+        {
+            edit = new ChatSettings
+            {
+                ApiKey = Value.ApiKey,
+                BaseUrl = Value.BaseUrl,
+                DefaultModel = Value.DefaultModel,
+                Temperature = Value.Temperature,
+                MaxTokens = Value.MaxTokens,
+                SystemPrompt = Value.SystemPrompt
+            };
+        }
+        wasOpen = Open;
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private Task Save() => OnSave.InvokeAsync(edit);
+
+    private Task RefreshModels() => OnRefreshModels.InvokeAsync();
+}
